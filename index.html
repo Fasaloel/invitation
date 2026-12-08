@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src https://edqaedmedaxezqjctpqu.supabase.co; base-uri 'none'; form-action 'none'">
+<title>PlanningS – Quand êtes-vous disponible ?</title>
+<style>
+  :root { --paper:#fdf7f0; --card:#fffaf5; --ink:#141311; --soft:#59534e; --line:#d6ccc2; --btn:#282725; --on-btn:#fff; --warm:#ac351d; }
+  @media (prefers-color-scheme: dark) {
+    :root { --paper:#141210; --card:#1f1c19; --ink:#f5efe8; --soft:#bdb4ab; --line:#4a443e; --btn:#ede7e0; --on-btn:#1b1917; --warm:#ff8f73; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:480px; margin:0 auto; padding:24px 18px 40px; }
+  h1 { font-size:30px; margin:0 0 4px; overflow-wrap:anywhere; }
+  .soft { color:var(--soft); }
+  label { display:block; margin:18px 0 6px; color:var(--soft); }
+  input { width:100%; font:inherit; font-size:18px; padding:14px; border-radius:14px; border:1px solid var(--line); background:var(--card); color:var(--ink); }
+  .day { margin-top:12px; padding:12px; border:1px solid var(--line); border-radius:16px; background:var(--card); }
+  .day b { display:block; margin-bottom:8px; }
+  .choices { display:grid; grid-template-columns:1fr 1fr 1fr; gap:8px; }
+  .choices button { font:inherit; padding:11px 0; border-radius:10px; border:1px solid var(--line); background:transparent; color:var(--ink); }
+  .choices button[aria-pressed=true] { font-weight:700; color:#141311; border-color:#141311; }
+  button.yes[aria-pressed=true] { background:#d0ebca; }
+  button.maybe[aria-pressed=true] { background:#ffd66b; }
+  button.no[aria-pressed=true] { background:#f8beaf; }
+  #send { width:100%; margin-top:20px; padding:16px; font:inherit; font-size:17px; font-weight:700; border:0; border-radius:15px; background:var(--btn); color:var(--on-btn); }
+  #send:disabled { opacity:.45; }
+  .banner { margin:16px 0 0; padding:14px; border-radius:16px; background:#d0ebca; color:#214622; font-weight:700; }
+  .error { color:var(--warm); font-weight:600; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">PlanningS</h1>
+  <p id="lead" class="soft" role="status">Chargement…</p>
+  <p id="chosen" class="banner" hidden></p>
+  <section id="form" hidden>
+    <label for="name">Votre prénom</label>
+    <input id="name" maxlength="40" autocomplete="given-name">
+    <div id="days"></div>
+    <button id="send" type="button" disabled>Envoyer mes réponses</button>
+    <p id="status" role="status"></p>
+    <p class="soft">Vous pourrez revenir sur ce lien pour changer vos réponses. Votre prénom et vos réponses sont vus par la personne qui vous a invité.</p>
+  </section>
+</main>
+<script>
+(function () {
+  'use strict';
+  var URL_BASE = 'https://edqaedmedaxezqjctpqu.supabase.co';
+  var KEY = 'sb_publishable_Gi5DHZs2qeWRgy2b_lCRDg_nEMxLe9s';
+  var LABELS = { yes: 'Oui', maybe: 'Peut-être', no: 'Non' };
+  var $ = function (id) { return document.getElementById(id); };
+  var token = '';
+  var replies = {};
+
+  function rpc(name, body) {
+    return fetch(URL_BASE + '/rest/v1/rpc/' + name, {
+      method: 'POST',
+      headers: { apikey: KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function (r) {
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.json();
+    });
+  }
+
+  // La clé qui permet de modifier SA réponse, gardée sur ce téléphone.
+  function storedKey(value) {
+    try {
+      if (value) localStorage.setItem('invitation:' + token, value);
+      return localStorage.getItem('invitation:' + token);
+    } catch (e) { return null; }
+  }
+
+  function dayText(iso) {
+    var p = iso.split('-');
+    var text = new Date(+p[0], p[1] - 1, +p[2]).toLocaleDateString('fr-FR',
+      { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+    return text.charAt(0).toUpperCase() + text.slice(1);
+  }
+
+  function ready() {
+    $('send').disabled = !$('name').value.trim() || !Object.keys(replies).length;
+    $('status').textContent = '';
+    $('status').className = '';
+  }
+
+  function dayCard(iso) {
+    var card = document.createElement('div');
+    card.className = 'day';
+    var title = document.createElement('b');
+    title.textContent = dayText(iso);
+    var row = document.createElement('div');
+    row.className = 'choices';
+    Object.keys(LABELS).forEach(function (value) {
+      var button = document.createElement('button');
+      button.type = 'button';
+      button.className = value;
+      button.textContent = LABELS[value];
+      button.setAttribute('aria-pressed', String(replies[iso] === value));
+      button.addEventListener('click', function () {
+        if (replies[iso] === value) delete replies[iso];
+        else replies[iso] = value;
+        Array.prototype.forEach.call(row.children, function (b) {
+          b.setAttribute('aria-pressed', String(replies[iso] === b.className));
+        });
+        ready();
+      });
+      row.appendChild(button);
+    });
+    card.appendChild(title);
+    card.appendChild(row);
+    return card;
+  }
+
+  function gone(message) {
+    $('title').textContent = 'PlanningS';
+    $('lead').textContent = message;
+    $('form').hidden = true;
+    $('chosen').hidden = true;
+  }
+
+  function load() {
+    token = location.hash.slice(1);
+    if (!/^[A-Za-z0-9]{6,64}$/.test(token)) {
+      gone('Ce lien est incomplet. Ouvrez celui que vous avez reçu.');
+      return;
+    }
+    rpc('poll_public', { p_token: token, p_key: storedKey() }).then(function (poll) {
+      if (!poll) { gone('Ce planning n’existe plus.'); return; }
+      $('title').textContent = poll.title;
+      $('lead').textContent = 'Quand êtes-vous disponible ?';
+      $('chosen').hidden = !poll.chosen;
+      if (poll.chosen) $('chosen').textContent = 'Date retenue : ' + dayText(poll.chosen);
+      replies = poll.mine ? poll.mine.answers : {};
+      $('name').value = poll.mine ? poll.mine.name : '';
+      $('days').textContent = '';
+      poll.days.slice().sort().forEach(function (iso) {
+        $('days').appendChild(dayCard(iso));
+      });
+      $('form').hidden = false;
+      ready();
+    }).catch(function () {
+      gone('Chargement impossible. Vérifiez votre connexion puis réessayez.');
+    });
+  }
+
+  $('name').addEventListener('input', ready);
+  $('send').addEventListener('click', function () {
+    $('send').disabled = true;
+    rpc('poll_reply', {
+      p_token: token,
+      p_name: $('name').value.trim(),
+      p_answers: replies,
+      p_key: storedKey()
+    }).then(function (key) {
+      storedKey(key);
+      ready();
+      $('status').textContent = 'Merci, vos réponses sont envoyées.';
+      $('status').className = 'banner';
+    }).catch(function () {
+      ready();
+      $('status').textContent = 'Envoi impossible. Réessayez.';
+      $('status').className = 'error';
+    });
+  });
+  window.addEventListener('hashchange', load);
+  load();
+})();
+</script>
+</body>
+</html>
